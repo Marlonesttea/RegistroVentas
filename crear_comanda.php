@@ -6,10 +6,29 @@ require __DIR__ . '/app.php';
 $pageTitle = 'Crear comanda';
 $activePage = 'crear';
 $products = [];
+$neighborhoods = [];
 
 if ($pdo) {
     try {
         $products = $pdo->query('SELECT id, brand, model, sale_price FROM products ORDER BY brand, model')->fetchAll();
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS neighborhood_suggestions (
+                id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                name VARCHAR(150) NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_neighborhood_suggestions_name (name)
+            ) ENGINE=InnoDB'
+        );
+        $pdo->exec(
+            'INSERT IGNORE INTO neighborhood_suggestions (name)
+             SELECT DISTINCT neighborhood
+             FROM sales
+             WHERE neighborhood IS NOT NULL AND TRIM(neighborhood) <> \'\''
+        );
+        $neighborhoods = $pdo->query(
+            'SELECT name FROM neighborhood_suggestions ORDER BY name'
+        )->fetchAll(PDO::FETCH_COLUMN);
     } catch (PDOException $exception) {
         $databaseError = $exception->getMessage();
     }
@@ -49,6 +68,9 @@ require __DIR__ . '/partials/header.php';
                             <?php endforeach; ?>
                         </select>
                     </label>
+                    <label>Precio de venta por par
+                        <input type="number" name="pair_price[]" class="pair-price" min="0.01" max="99999999.99" step="0.01" value="" placeholder="Selecciona un modelo" required>
+                    </label>
                     <fieldset class="size-field">
                         <legend>Talla</legend>
                         <div class="size-options">
@@ -75,6 +97,9 @@ require __DIR__ . '/partials/header.php';
                                 <option value="<?= (int) $product['id'] ?>" data-price="<?= e($product['sale_price']) ?>"><?= e(trim($product['brand'] . ' ' . $product['model'])) ?> · $<?= e($product['sale_price']) ?></option>
                             <?php endforeach; ?>
                         </select>
+                    </label>
+                    <label>Precio de venta por par
+                        <input type="number" name="pair_price[]" class="pair-price" min="0.01" max="99999999.99" step="0.01" value="" placeholder="Selecciona un modelo" required>
                     </label>
                     <fieldset class="size-field">
                         <legend>Talla</legend>
@@ -113,7 +138,12 @@ require __DIR__ . '/partials/header.php';
                     <input type="text" name="address" maxlength="255" required>
                 </label>
                 <label>Barrio
-                    <input type="text" name="neighborhood" maxlength="150" required>
+                    <input type="text" name="neighborhood" list="neighborhood-suggestions" maxlength="150" autocomplete="off" required>
+                    <datalist id="neighborhood-suggestions">
+                        <?php foreach ($neighborhoods as $neighborhood): ?>
+                            <option value="<?= e($neighborhood) ?>"></option>
+                        <?php endforeach; ?>
+                    </datalist>
                 </label>
             </div>
             <div class="order-totals">
@@ -123,7 +153,7 @@ require __DIR__ . '/partials/header.php';
                 </label>
                 <button class="text-link" type="button" id="reset-total">Recalcular total</button>
             </div>
-            <p class="form-hint">El total se calcula con el precio de los modelos y el domicilio; puedes ajustarlo. La ganancia resta el costo de compra de cada par y el costo real del domicilio. Ramoneado es solo informativo.</p>
+            <p class="form-hint">El precio de cada par comienza con el valor del catálogo y puedes cambiarlo sin modificar el catálogo. El total se calcula con esos precios y el domicilio; puedes ajustarlo. La ganancia resta el costo de compra de cada par y el costo real del domicilio. Ramoneado es solo informativo.</p>
             <button class="button button-primary" type="submit">Guardar comanda</button>
         </form>
     </section>

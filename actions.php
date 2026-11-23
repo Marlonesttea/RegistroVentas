@@ -123,13 +123,15 @@ try {
     } elseif ($action === 'create_sale') {
         $pairCount = filter_var($_POST['pair_count'] ?? null, FILTER_VALIDATE_INT);
         $productIds = $_POST['pair_product_id'] ?? [];
+        $priceValues = $_POST['pair_price'] ?? [];
         $sizes = $_POST['pair_size'] ?? [];
         $ramoneadoValues = $_POST['pair_ramoneado'] ?? [];
         if ($pairCount === false || $pairCount < 1 || $pairCount > 30) {
             throw new RuntimeException('La cantidad debe estar entre 1 y 30 pares.');
         }
-        if (!is_array($productIds) || !is_array($sizes) || !is_array($ramoneadoValues) ||
-            count($productIds) !== $pairCount || count($sizes) !== $pairCount || count($ramoneadoValues) !== $pairCount) {
+        if (!is_array($productIds) || !is_array($priceValues) || !is_array($sizes) || !is_array($ramoneadoValues) ||
+            count($productIds) !== $pairCount || count($priceValues) !== $pairCount ||
+            count($sizes) !== $pairCount || count($ramoneadoValues) !== $pairCount) {
             throw new RuntimeException('Completa modelo, talla y Ramoneado para cada par.');
         }
 
@@ -160,11 +162,16 @@ try {
             $selectProduct = $pdo->prepare('SELECT id, brand, model, cost_price, sale_price FROM products WHERE id = ? FOR UPDATE');
             for ($index = 0; $index < $pairCount; $index++) {
                 $productId = filter_var($productIds[$index] ?? null, FILTER_VALIDATE_INT);
+                $priceInput = trim((string) ($priceValues[$index] ?? ''));
+                $priceCents = $priceInput === '' ? null : money_to_cents($priceInput);
                 $size = (string) ($sizes[$index] ?? '');
                 $ramoneado = (string) ($ramoneadoValues[$index] ?? '');
                 if ($productId === false || $productId < 1 || !in_array($size, ['34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44'], true) ||
                     !in_array($ramoneado, ['0', '1'], true)) {
                     throw new RuntimeException('Revisa el modelo, la talla y el dato de Ramoneado de cada par.');
+                }
+                if ($priceCents === null || $priceCents <= 0 || $priceCents > 9999999999) {
+                    throw new RuntimeException('El precio de venta debe ser mayor que cero en cada par.');
                 }
 
                 if (!isset($products[$productId])) {
@@ -179,13 +186,14 @@ try {
                     'product' => $products[$productId],
                     'size' => $size,
                     'ramoneado' => (int) $ramoneado,
+                    'price_cents' => $priceCents,
                 ];
             }
 
             $subtotalCents = 0;
             $costCents = 0;
             foreach ($pairs as $pair) {
-                $subtotalCents += money_to_cents((string) $pair['product']['sale_price']);
+                $subtotalCents += $pair['price_cents'];
                 $costCents += money_to_cents((string) $pair['product']['cost_price']);
             }
             $calculatedTotal = $subtotalCents + $deliveryFee;
@@ -212,6 +220,19 @@ try {
                 $neighborhood,
             ]);
             $saleId = (int) $pdo->lastInsertId();
+            $pdo->exec(
+                'CREATE TABLE IF NOT EXISTS neighborhood_suggestions (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    name VARCHAR(150) NOT NULL,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (id),
+                    UNIQUE KEY uq_neighborhood_suggestions_name (name)
+                ) ENGINE=InnoDB'
+            );
+            $insertNeighborhood = $pdo->prepare(
+                'INSERT IGNORE INTO neighborhood_suggestions (name) VALUES (?)'
+            );
+            $insertNeighborhood->execute([$neighborhood]);
             $insertItem = $pdo->prepare(
                 'INSERT INTO sale_items (sale_id, product_id, brand, model, size, ramoneado, quantity, unit_cost, unit_price) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)'
             );
@@ -225,7 +246,7 @@ try {
                     $pair['size'],
                     $pair['ramoneado'],
                     $product['cost_price'],
-                    $product['sale_price'],
+                    cents_to_decimal($pair['price_cents']),
                 ]);
             }
             $pdo->commit();

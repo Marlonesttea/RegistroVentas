@@ -54,9 +54,9 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function recalculateTotal() {
         var subtotalCents = 0;
-        pairLines.querySelectorAll('.pair-product').forEach(function (select) {
-            var option = select.options[select.selectedIndex];
-            var amount = option ? Number(option.dataset.price || 0) : 0;
+        pairLines.querySelectorAll('.pair-line').forEach(function (row) {
+            var priceInput = row.querySelector('.pair-price');
+            var amount = priceInput ? Number(priceInput.value || 0) : 0;
             subtotalCents += Math.round(amount * 100);
         });
 
@@ -87,7 +87,24 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     pairCount.addEventListener('change', resizePairRows);
-    pairLines.addEventListener('change', recalculateTotal);
+    pairLines.addEventListener('change', function (event) {
+        if (event.target.matches('.pair-product')) {
+            var row = event.target.closest('.pair-line');
+            var option = event.target.options[event.target.selectedIndex];
+            var priceInput = row ? row.querySelector('.pair-price') : null;
+            if (priceInput) {
+                priceInput.value = option && option.value
+                    ? String(Number(option.dataset.price || 0).toFixed(2))
+                    : '';
+            }
+        }
+        recalculateTotal();
+    });
+    pairLines.addEventListener('input', function (event) {
+        if (event.target.matches('.pair-price')) {
+            recalculateTotal();
+        }
+    });
     deliveryFee.addEventListener('input', recalculateTotal);
     totalCollected.addEventListener('input', function () {
         totalCollected.dataset.manual = 'true';
