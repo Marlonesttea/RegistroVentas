@@ -25,14 +25,59 @@ if ($action === 'update_liquidation_status' && ($_POST['return_page'] ?? '') ===
 if ($action === 'finalize_liquidation') {
     $redirectPage = 'calculo_liquidacion.php';
 }
+$offlineOperationId = trim((string) ($_SERVER['HTTP_X_OFFLINE_OPERATION_ID'] ?? ''));
+$offlineSync = $offlineOperationId !== '';
+$operationError = null;
+$photosToRemove = [];
+$newPhotos = [];
 
 try {
     if (!$pdo) {
         throw new RuntimeException('No se pudo conectar con la base de datos.');
     }
+    if ($offlineSync) {
+        if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $offlineOperationId)) {
+            throw new RuntimeException('El identificador de sincronización no es válido.');
+        }
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS offline_operation_receipts (
+                operation_id CHAR(36) NOT NULL,
+                action VARCHAR(40) NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (operation_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+        $receipt = $pdo->prepare('SELECT action FROM offline_operation_receipts WHERE operation_id = ?');
+        $receipt->execute([$offlineOperationId]);
+        $receivedAction = $receipt->fetchColumn();
+        if ($receivedAction !== false) {
+            header('Content-Type: application/json; charset=utf-8');
+            if ($receivedAction !== $action) {
+                http_response_code(409);
+                echo json_encode(['ok' => false, 'message' => 'El identificador ya se usó para otra operación.']);
+                exit;
+            }
+            echo json_encode(['ok' => true, 'redirect' => $redirectPage]);
+            exit;
+        }
+    }
     $token = isset($_POST['csrf_token']) ? (string) $_POST['csrf_token'] : '';
     if (!hash_equals($_SESSION['csrf_token'] ?? '', $token)) {
         throw new RuntimeException('La sesión del formulario venció. Actualiza la página e inténtalo de nuevo.');
+    }
+    if ($action === 'create_sale') {
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS neighborhood_suggestions (
+                id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                name VARCHAR(150) NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_neighborhood_suggestions_name (name)
+            ) ENGINE=InnoDB'
+        );
+    }
+    if ($offlineSync) {
+        $pdo->beginTransaction();
     }
 
     if ($action === 'save_product') {
@@ -49,7 +94,9 @@ try {
 
         $newPhotos = prepare_photo_uploads($_FILES['photos'] ?? []);
         try {
-            $pdo->beginTransaction();
+            if (!$offlineSync) {
+                $pdo->beginTransaction();
+            }
             if ($id > 0) {
                 $statement = $pdo->prepare(
                     'UPDATE products SET brand = ?, model = ?, description = ?, cost_price = ?, sale_price = ? WHERE id = ?'
@@ -78,10 +125,12 @@ try {
                     $photoStatement->execute([$id, $path]);
                 }
             }
-            $pdo->commit();
+            if (!$offlineSync) {
+                $pdo->commit();
+            }
             set_flash('success', $message);
         } catch (PDOException $exception) {
-            if ($pdo->inTransaction()) {
+            if (!$offlineSync && $pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             remove_photo_files($newPhotos);
@@ -90,7 +139,7 @@ try {
             }
             throw $exception;
         } catch (Throwable $exception) {
-            if ($pdo->inTransaction()) {
+            if (!$offlineSync && $pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             remove_photo_files($newPhotos);
@@ -106,7 +155,11 @@ try {
         if ($delete->rowCount() === 0) {
             throw new RuntimeException('El modelo ya no existe.');
         }
-        remove_photo_files($photos);
+        if ($offlineSync) {
+            $photosToRemove = $photos;
+        } else {
+            remove_photo_files($photos);
+        }
         set_flash('success', 'Modelo eliminado. Las ventas anteriores se conservaron.');
     } elseif ($action === 'delete_photo') {
         $photoId = (int) ($_POST['photo_id'] ?? 0);
@@ -118,7 +171,11 @@ try {
         }
         $delete = $pdo->prepare('DELETE FROM product_photos WHERE id = ?');
         $delete->execute([$photoId]);
-        remove_photo_files([$path]);
+        if ($offlineSync) {
+            $photosToRemove[] = $path;
+        } else {
+            remove_photo_files([$path]);
+        }
         set_flash('success', 'Foto eliminada.');
     } elseif ($action === 'create_sale') {
         $pairCount = filter_var($_POST['pair_count'] ?? null, FILTER_VALIDATE_INT);
@@ -157,7 +214,9 @@ try {
         $totalCollectedInput = $collectedInput === '' ? null : money_to_cents($collectedInput);
         $pairs = [];
         $products = [];
-        $pdo->beginTransaction();
+        if (!$offlineSync) {
+            $pdo->beginTransaction();
+        }
         try {
             $selectProduct = $pdo->prepare('SELECT id, brand, model, cost_price, sale_price FROM products WHERE id = ? FOR UPDATE');
             for ($index = 0; $index < $pairCount; $index++) {
@@ -220,15 +279,6 @@ try {
                 $neighborhood,
             ]);
             $saleId = (int) $pdo->lastInsertId();
-            $pdo->exec(
-                'CREATE TABLE IF NOT EXISTS neighborhood_suggestions (
-                    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
-                    name VARCHAR(150) NOT NULL,
-                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (id),
-                    UNIQUE KEY uq_neighborhood_suggestions_name (name)
-                ) ENGINE=InnoDB'
-            );
             $insertNeighborhood = $pdo->prepare(
                 'INSERT IGNORE INTO neighborhood_suggestions (name) VALUES (?)'
             );
@@ -249,10 +299,12 @@ try {
                     cents_to_decimal($pair['price_cents']),
                 ]);
             }
-            $pdo->commit();
+            if (!$offlineSync) {
+                $pdo->commit();
+            }
             set_flash('success', 'Comanda registrada. Total cobrado: $' . cents_to_decimal($totalCollected) . ' | Ganancia neta: $' . cents_to_decimal($netProfit) . '.');
         } catch (Throwable $exception) {
-            if ($pdo->inTransaction()) {
+            if (!$offlineSync && $pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             throw $exception;
@@ -303,7 +355,9 @@ try {
         set_flash('success', 'Estado de liquidación actualizado: ' . $liquidationLabels[$liquidationStatus] . '.');
     } elseif ($action === 'finalize_liquidation') {
         $saleIds = parse_liquidation_sale_ids($_POST['sale_ids'] ?? null);
-        $pdo->beginTransaction();
+        if (!$offlineSync) {
+            $pdo->beginTransaction();
+        }
         try {
             $pendingSales = load_pending_liquidation_sales($pdo, $saleIds, true);
             $summary = calculate_liquidation_summary($pendingSales);
@@ -316,9 +370,11 @@ try {
             if ($update->rowCount() !== $summary['order_count']) {
                 throw new RuntimeException('No se pudieron liquidar todas las comandas seleccionadas. Actualiza la página e inténtalo de nuevo.');
             }
-            $pdo->commit();
+            if (!$offlineSync) {
+                $pdo->commit();
+            }
         } catch (Throwable $exception) {
-            if ($pdo->inTransaction()) {
+            if (!$offlineSync && $pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             throw $exception;
@@ -340,7 +396,43 @@ try {
         throw new RuntimeException('La operación solicitada no es válida.');
     }
 } catch (Throwable $exception) {
+    if ($offlineSync && $pdo && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    if ($offlineSync && $action === 'save_product') {
+        remove_photo_files($newPhotos);
+    }
+    $operationError = $exception;
     set_flash('error', $exception->getMessage());
+}
+
+if ($offlineSync) {
+    header('Content-Type: application/json; charset=utf-8');
+    if ($operationError !== null) {
+        $unavailable = $operationError instanceof PDOException ||
+            strpos($operationError->getMessage(), 'No se pudo conectar con la base de datos') !== false;
+        http_response_code($unavailable ? 503 : 422);
+        echo json_encode(['ok' => false, 'message' => $operationError->getMessage()]);
+        exit;
+    }
+    try {
+        $receipt = $pdo->prepare(
+            'INSERT INTO offline_operation_receipts (operation_id, action) VALUES (?, ?)'
+        );
+        $receipt->execute([$offlineOperationId, $action]);
+        $pdo->commit();
+        remove_photo_files($photosToRemove);
+        echo json_encode(['ok' => true, 'redirect' => $redirectPage]);
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        unset($_SESSION['flash']);
+        set_flash('error', 'No se pudo confirmar la sincronización. Se intentará de nuevo.');
+        http_response_code(503);
+        echo json_encode(['ok' => false, 'message' => 'No se pudo confirmar la sincronización. Se intentará de nuevo.']);
+    }
+    exit;
 }
 
 redirect_to($redirectPage);

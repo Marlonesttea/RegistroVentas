@@ -87,6 +87,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .notice-success { border-color: #b7dfce; background: #eefaf4; color: #155e3b; }
 .notice details { margin-top: 8px; font-size: 12px; }
 .notice details code { overflow-wrap: anywhere; }
+.offline-status { position: fixed; z-index: 60; right: 12px; bottom: 12px; left: 12px; display: flex; width: min(900px, calc(100% - 24px)); justify-content: space-between; align-items: center; gap: 12px; margin: 0 auto; padding: 12px 15px; border: 1px solid #e8c86b; border-radius: 8px; background: #fff9e6; color: #594514; box-shadow: 0 5px 22px rgba(17, 24, 39, .16); font-size: 13px; }
+.offline-status[hidden] { display: none; }
+.offline-status-button { flex: 0 0 auto; padding: 6px 9px; border: 1px solid #b9a04e; border-radius: 5px; background: #fff; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.offline-liquidation-item { display: block; }
 .footer { padding: 4px 0 24px; color: var(--muted); font-size: 12px; text-align: center; }
 
 @media (max-width: 850px) {

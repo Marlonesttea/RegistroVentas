@@ -77,7 +77,16 @@ require __DIR__ . '/partials/header.php';
                 <tbody>
                 <?php foreach ($pendingSales as $sale): ?>
                     <tr>
-                        <td><input class="sale-checkbox" type="checkbox" name="sale_ids[]" value="<?= (int) $sale['id'] ?>" aria-label="Seleccionar comanda #<?= (int) $sale['id'] ?>"></td>
+                        <td><input class="sale-checkbox" type="checkbox" name="sale_ids[]" value="<?= (int) $sale['id'] ?>" data-offline-sale="<?= e(json_encode([
+                            'id' => (int) $sale['id'],
+                            'status' => $sale['status'],
+                            'total_collected' => (string) $sale['total_collected'],
+                            'total' => (string) $sale['total'],
+                            'delivery_cost' => (string) $sale['delivery_cost'],
+                            'net_profit' => (string) $sale['net_profit'],
+                            'buyer_phone' => (string) $sale['buyer_phone'],
+                            'items_summary' => $sale['items_summary'],
+                        ], JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP)) ?>" aria-label="Seleccionar comanda #<?= (int) $sale['id'] ?>"></td>
                         <td>#<?= (int) $sale['id'] ?></td>
                         <td><?= e(date('d/m/Y H:i', strtotime($sale['created_at']))) ?></td>
                         <td><?= $sale['buyer_name'] !== '' ? e($sale['buyer_name']) : '—' ?></td>

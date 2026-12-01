@@ -1,3 +1,8 @@
+<?php
+if ($databaseError !== '') {
+    header('X-Offline-Do-Not-Cache: 1');
+}
+?>
 <!doctype html>
 <html lang="es">
 <head>
@@ -33,7 +38,7 @@
     <?php if ($databaseError !== ''): ?>
         <section class="notice notice-error">
             <h2>No se pudo cargar la base de datos</h2>
-            <p>Verifica que MySQL esté iniciado y que hayas importado <code>schema.sql</code> o ejecutado las migraciones necesarias.</p>
+            <p>Verifica que MySQL esté iniciado, que la base de datos configurada exista y que hayas importado <code>schema.sql</code>.</p>
             <details><summary>Detalle</summary><code><?= e($databaseError) ?></code></details>
         </section>
     <?php endif; ?>

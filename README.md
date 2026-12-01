@@ -5,8 +5,8 @@ Aplicación personal en PHP y MySQL/MariaDB para administrar modelos, fotos, com
 ## Iniciar en XAMPP
 
 1. Inicia **Apache** y **MySQL** desde el panel de XAMPP.
-2. Para una instalación nueva, abre phpMyAdmin e importa `schema.sql`.
-3. Si actualizas desde una versión anterior, respalda primero la base y ejecuta las migraciones pendientes en orden: `migration_v2.sql`, `migration_v3.sql`, `migration_v4.sql`, `migration_v5.sql` y `migration_v6.sql`. Ejecuta cada una una sola vez.
+2. Para una instalación nueva, abre phpMyAdmin e importa `schema.sql`. Ese archivo crea la base `registro_ventas_zapatos` y todas las tablas que necesita la aplicación.
+3. Si ya tienes una base de datos con información, no la reemplaces con un esquema de instalación; respáldala antes de cualquier cambio. `schema.sql` es para instalaciones nuevas y no actualiza automáticamente las columnas de bases de datos antiguas.
 4. Abre `http://localhost/RegistroVenta/`. El navbar separa **Inicio**, **Catálogo**, **Crear comanda**, **Comandas**, **Cálculo liquidación** y **Liquidado**.
 
 La conexión predeterminada usa `127.0.0.1`, base de datos `registro_ventas_zapatos`, usuario `root` y contraseña vacía, como en una instalación típica de XAMPP. Si tu instalación tiene otros datos, configura `DB_HOST`, `DB_NAME`, `DB_USER` y `DB_PASSWORD` para Apache/PHP.
@@ -15,7 +15,9 @@ La conexión predeterminada usa `127.0.0.1`, base de datos `registro_ventas_zapa
 
 La aplicación incluye un manifest y un Service Worker. Para instalarla en un servidor, debe servirse por HTTPS; `http://localhost` también se considera un origen seguro para desarrollo. En Android, usa la opción de instalar aplicación del navegador. En iOS, abre el sitio en Safari y elige **Compartir > Añadir a pantalla de inicio**.
 
-Los íconos de instalación están en `icons/icon-180.png`, `icons/icon-192.png` y `icons/icon-512.png`. El Service Worker guarda los recursos estáticos y las páginas e imágenes que se hayan cargado correctamente; esos recursos visitados pueden volver a mostrarse sin conexión. Las operaciones que guardan cambios necesitan conexión al servidor y a la base de datos.
+Los íconos de instalación están en `icons/icon-180.png`, `icons/icon-192.png` y `icons/icon-512.png`. El Service Worker guarda los recursos estáticos y la página de inicio; las demás páginas e imágenes quedan disponibles offline después de visitarlas con conexión. Los formularios de catálogo, comandas, estados y liquidaciones se guardan en una bandeja local de IndexedDB cuando el servidor no responde y se envían al recuperar la conexión. La vista previa de liquidación también puede calcularse con las comandas cargadas previamente. Los cambios pendientes se muestran en la página, pero las listas y totales solo reflejan el estado confirmado por el servidor después de sincronizar. Mantén abierta la aplicación o vuelve a abrirla al recuperar conexión: la sincronización en segundo plano depende del navegador y no está disponible en todos, especialmente Safari/iOS.
+
+Los reintentos usan identificadores únicos para impedir que una comanda se registre dos veces si se pierde la respuesta del servidor. `schema.sql` crea la tabla de confirmaciones en instalaciones nuevas; en bases existentes, `actions.php` la crea automáticamente al recibir la primera operación sincronizada.
 
 La migración consolida registros del mismo modelo y marca, mueve sus fotos e historial de ventas al registro conservado y elimina del catálogo los campos de talla y stock. Si había registros duplicados con precios o costos distintos, conserva los precios del registro con el ID más antiguo; revisa esos casos antes de migrar.
 
