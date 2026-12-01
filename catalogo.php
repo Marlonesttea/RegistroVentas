@@ -8,18 +8,26 @@ $activePage = 'catalogo';
 $products = [];
 $editProduct = null;
 $editPhotos = [];
+$availableSizesByProduct = [];
+$editSizes = [];
 
 if ($pdo) {
     try {
+        ensure_size_schema($pdo);
         $products = $pdo->query(
             'SELECT p.*, (SELECT path FROM product_photos WHERE product_id = p.id ORDER BY id LIMIT 1) AS cover_photo, (SELECT COUNT(*) FROM product_photos WHERE product_id = p.id) AS photo_count FROM products p ORDER BY p.created_at DESC, p.id DESC'
         )->fetchAll();
+        $sizeRows = $pdo->query('SELECT product_id, size FROM product_sizes ORDER BY product_id, size')->fetchAll();
+        foreach ($sizeRows as $sizeRow) {
+            $availableSizesByProduct[(int) $sizeRow['product_id']][] = (string) $sizeRow['size'];
+        }
         $editId = filter_input(INPUT_GET, 'edit', FILTER_VALIDATE_INT);
         if ($editId) {
             $statement = $pdo->prepare('SELECT * FROM products WHERE id = ?');
             $statement->execute([$editId]);
             $editProduct = $statement->fetch() ?: null;
             if ($editProduct) {
+                $editSizes = $availableSizesByProduct[(int) $editProduct['id']] ?? [];
                 $photoStatement = $pdo->prepare('SELECT id, path FROM product_photos WHERE product_id = ? ORDER BY id');
                 $photoStatement->execute([$editId]);
                 $editPhotos = $photoStatement->fetchAll();
@@ -56,15 +64,27 @@ require __DIR__ . '/partials/header.php';
         </div>
         <div class="field-row">
             <label>Costo de compra por par *
-                <input type="number" name="cost_price" min="0" max="99999999.99" step="0.01" value="<?= e($editProduct['cost_price'] ?? '') ?>" required placeholder="0.00">
+                <input type="number" name="cost_price" min="0" max="99999999.99" step="0.01" value="<?= $editProduct ? e(money_value_for_input((string) $editProduct['cost_price'])) : '' ?>" required placeholder="0" data-clear-zero>
             </label>
             <label>Precio de venta por par *
-                <input type="number" name="sale_price" min="0.01" max="99999999.99" step="0.01" value="<?= e($editProduct['sale_price'] ?? '') ?>" required placeholder="0.00">
+                <input type="number" name="sale_price" min="0.01" max="99999999.99" step="0.01" value="<?= $editProduct ? e(money_value_for_input((string) $editProduct['sale_price'])) : '' ?>" required placeholder="0" data-clear-zero>
             </label>
         </div>
         <label>Descripción <span class="optional">(opcional)</span>
             <textarea name="description" rows="2" maxlength="1000" placeholder="Color u otros detalles"><?= e($editProduct['description'] ?? '') ?></textarea>
         </label>
+        <fieldset class="available-size-field">
+            <legend>Tallas disponibles</legend>
+            <p class="form-hint">Selecciona las tallas que tienes disponibles. Verde indica disponible y gris indica agotada.</p>
+            <div class="product-size-list">
+                <?php foreach (shoe_sizes() as $size): ?>
+                    <label class="product-size-choice">
+                        <input type="checkbox" name="available_sizes[]" value="<?= $size ?>"<?= in_array((string) $size, $editSizes, true) ? ' checked' : '' ?>>
+                        <span><?= $size ?></span>
+                    </label>
+                <?php endforeach; ?>
+            </div>
+        </fieldset>
         <label>Fotos <span class="optional">(hasta 8 por vez, máximo 5 MB cada una)</span>
             <input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
         </label>
@@ -106,7 +126,7 @@ require __DIR__ . '/partials/header.php';
                         <p class="eyebrow"><?= e($product['brand'] ?: 'Modelo') ?></p>
                         <h3><?= e($product['model']) ?></h3>
                         <?php if ($product['description'] !== ''): ?><p class="product-description"><?= e($product['description']) ?></p><?php endif; ?>
-                        <strong class="product-price">$<?= e($product['sale_price']) ?></strong>
+                        <strong class="product-price"><?= e(format_money_decimal((string) $product['sale_price'])) ?></strong>
                         <span class="photo-count"><?= (int) $product['photo_count'] ?> fotos</span>
                         <div class="actions">
                             <a class="text-link" href="catalogo.php?edit=<?= (int) $product['id'] ?>#formulario-modelo">Editar</a>
@@ -116,6 +136,12 @@ require __DIR__ . '/partials/header.php';
                                 <input type="hidden" name="id" value="<?= (int) $product['id'] ?>">
                                 <button class="text-link danger-link" type="submit">Eliminar</button>
                             </form>
+                        </div>
+                        <div class="product-size-list product-card-sizes" aria-label="Disponibilidad de tallas">
+                            <?php foreach (shoe_sizes() as $size): ?>
+                                <?php $sizeAvailable = in_array((string) $size, $availableSizesByProduct[(int) $product['id']] ?? [], true); ?>
+                                <span class="product-size-chip<?= $sizeAvailable ? ' available' : ' unavailable' ?>" aria-label="Talla <?= $size ?>: <?= $sizeAvailable ? 'disponible' : 'no disponible' ?>"><?= $size ?></span>
+                            <?php endforeach; ?>
                         </div>
                     </div>
                 </article>

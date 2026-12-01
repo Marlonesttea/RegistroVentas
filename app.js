@@ -1,7 +1,18 @@
 if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=7').catch(function (error) {
+    navigator.serviceWorker.register('./sw.js?v=11').catch(function (error) {
         console.error('No se pudo registrar el Service Worker:', error);
     });
+}
+
+function formatCents(value) {
+    var amount = Math.abs(value);
+    var dollars = Math.floor(amount / 100);
+    var cents = amount % 100;
+    var displayAmount = String(dollars);
+    if (cents !== 0) {
+        displayAmount += '.' + String(cents).padStart(2, '0');
+    }
+    return (value < 0 ? '-$' : '$') + displayAmount;
 }
 
 (function () {
@@ -465,11 +476,6 @@ if ('serviceWorker' in navigator) {
         return Number.isFinite(amount) ? Math.round(amount * 100) : 0;
     }
 
-    function formatCents(value) {
-        var amount = Math.abs(value) / 100;
-        return (value < 0 ? '-$' : '$') + amount.toFixed(2);
-    }
-
     function appendCell(row, value, heading) {
         var cell = document.createElement(heading ? 'th' : 'td');
         cell.textContent = value;
@@ -537,8 +543,9 @@ if ('serviceWorker' in navigator) {
         table.className = 'invoice-table liquidation-preview-table';
         var tableHead = document.createElement('thead');
         var headerRow = document.createElement('tr');
-        ['Pedido', 'Celular', 'Zapatos y cantidad', 'Lo cobrado, incluido domicilio',
-            'Venta sin domicilio', 'Pérdida por devolución sin pago'].forEach(function (label) {
+        ['Pedido', 'Foto', 'Celular', 'Zapatos y cantidad', 'Ramoneado',
+            'Lo cobrado, incluido domicilio', 'Venta sin domicilio',
+            'Pérdida por devolución sin pago'].forEach(function (label) {
             appendCell(headerRow, label, true);
         });
         tableHead.appendChild(headerRow);
@@ -547,6 +554,30 @@ if ('serviceWorker' in navigator) {
         sales.forEach(function (sale) {
             var row = document.createElement('tr');
             appendCell(row, 'Comanda #' + sale.id, false);
+            var thumbnailsCell = document.createElement('td');
+            thumbnailsCell.className = 'thumbnail-cell';
+            if (sale.items_summary.length) {
+                var thumbnails = document.createElement('div');
+                thumbnails.className = 'order-thumbnails';
+                sale.items_summary.forEach(function (item) {
+                    if (item.photo_path) {
+                        var image = document.createElement('img');
+                        image.className = 'product-thumbnail';
+                        image.src = item.photo_path;
+                        image.alt = item.name;
+                        thumbnails.appendChild(image);
+                    } else {
+                        var placeholder = document.createElement('span');
+                        placeholder.className = 'product-thumbnail-placeholder';
+                        placeholder.textContent = '—';
+                        thumbnails.appendChild(placeholder);
+                    }
+                });
+                thumbnailsCell.appendChild(thumbnails);
+            } else {
+                thumbnailsCell.textContent = '—';
+            }
+            row.appendChild(thumbnailsCell);
             appendCell(row, sale.buyer_phone || '—', false);
             var itemsCell = document.createElement('td');
             sale.items_summary.forEach(function (item) {
@@ -559,6 +590,21 @@ if ('serviceWorker' in navigator) {
                 itemsCell.textContent = '—';
             }
             row.appendChild(itemsCell);
+            var ramoneadoCell = document.createElement('td');
+            var ramoneadoItems = sale.ramoneado_summary || [];
+            if (ramoneadoItems.length) {
+                ramoneadoItems.forEach(function (item) {
+                    var ramoneadoLine = document.createElement('span');
+                    ramoneadoLine.className = 'offline-liquidation-item';
+                    ramoneadoLine.textContent = item.name + ' × ' + item.quantity +
+                        ' · Talla original: ' + (item.original_size || 'No registrada') +
+                        ' (vendida ' + item.size + ')';
+                    ramoneadoCell.appendChild(ramoneadoLine);
+                });
+            } else {
+                ramoneadoCell.textContent = '—';
+            }
+            row.appendChild(ramoneadoCell);
             appendCell(row, formatCents(sale.status === 'sold' ? toCents(sale.total_collected) : 0), false);
             appendCell(row, formatCents(sale.status === 'sold' ? toCents(sale.total) : 0), false);
             appendCell(row, formatCents(sale.status === 'returned_unpaid_delivery' ? -toCents(sale.delivery_cost) : 0), false);
@@ -694,6 +740,23 @@ if ('serviceWorker' in navigator) {
 }());
 
 document.addEventListener('DOMContentLoaded', function () {
+    document.addEventListener('focusin', function (event) {
+        var input = event.target;
+        if (input.matches('[data-clear-zero]') && input.value !== '' && Number(input.value) === 0) {
+            input.dataset.clearedZero = 'true';
+            input.value = '';
+        }
+    });
+    document.addEventListener('focusout', function (event) {
+        var input = event.target;
+        if (input.matches('[data-clear-zero]') && input.dataset.clearedZero === 'true') {
+            if (input.value === '') {
+                input.value = '0';
+            }
+            delete input.dataset.clearedZero;
+        }
+    });
+
     var saleFilterBy = document.getElementById('sale-filter-by');
     var saleFilterValue = document.getElementById('sale-filter-value');
     if (saleFilterBy && saleFilterValue) {
@@ -735,10 +798,78 @@ document.addEventListener('DOMContentLoaded', function () {
         pairLines.querySelectorAll('.pair-line').forEach(function (row, index) {
             row.dataset.pairIndex = String(index);
             row.querySelector('.pair-heading strong').textContent = 'Par ' + (index + 1);
-            row.querySelectorAll('input[type="radio"]').forEach(function (input) {
+            row.querySelectorAll('.sold-size').forEach(function (input) {
                 input.name = 'pair_size[' + index + ']';
             });
+            row.querySelectorAll('.original-size').forEach(function (input) {
+                input.name = 'pair_original_size[' + index + ']';
+            });
         });
+    }
+
+    function updatePairProductImage(row) {
+        var product = row.querySelector('.pair-product');
+        var option = product.options[product.selectedIndex];
+        var imageBox = row.querySelector('.pair-product-image');
+        var image = row.querySelector('.pair-product-thumbnail');
+        var placeholder = row.querySelector('.pair-product-image-placeholder');
+        var photoPath = option && product.value ? (option.dataset.photo || '') : '';
+
+        imageBox.hidden = !product.value;
+        image.hidden = !photoPath;
+        placeholder.hidden = !product.value || Boolean(photoPath);
+        if (photoPath) {
+            image.src = photoPath;
+            image.alt = option.textContent.trim();
+        } else {
+            image.removeAttribute('src');
+            image.alt = '';
+        }
+    }
+
+    function updatePairSizes(row) {
+        updatePairProductImage(row);
+        var product = row.querySelector('.pair-product');
+        var selectedOption = product.options[product.selectedIndex];
+        var availableSizes = selectedOption && selectedOption.value
+            ? (selectedOption.dataset.sizes || '').split(',').filter(Boolean)
+            : [];
+        var soldSize = row.querySelector('.sold-size:checked');
+        var ramoneado = row.querySelector('.pair-ramoneado').value === '1';
+        var originalSizeField = row.querySelector('.original-size-field');
+        var originalSizeInputs = row.querySelectorAll('.original-size');
+        var summary = row.querySelector('.ramoneado-summary');
+
+        row.querySelectorAll('.sold-size').forEach(function (input) {
+            var available = availableSizes.indexOf(input.value) !== -1;
+            var label = input.closest('.size-option');
+            label.classList.toggle('available', available);
+            label.classList.toggle('unavailable', !available);
+            input.disabled = !available;
+            if (!available && input.checked) {
+                input.checked = false;
+            }
+        });
+        soldSize = row.querySelector('.sold-size:checked');
+        originalSizeField.hidden = !ramoneado;
+        originalSizeInputs.forEach(function (input) {
+            var available = availableSizes.indexOf(input.value) !== -1;
+            var sameAsSold = soldSize && soldSize.value === input.value;
+            var selectable = ramoneado && !available && !sameAsSold && Boolean(product.value);
+            var label = input.closest('.size-option');
+            label.classList.toggle('available', available);
+            label.classList.toggle('unavailable', !available);
+            input.disabled = !selectable;
+            input.required = ramoneado;
+            if (!selectable && input.checked) {
+                input.checked = false;
+            }
+        });
+        var chosenOriginalSize = row.querySelector('.original-size:checked');
+        summary.hidden = !ramoneado || !chosenOriginalSize;
+        summary.textContent = chosenOriginalSize
+            ? 'Ramoneado: Sí - Talla original: ' + chosenOriginalSize.value
+            : '';
     }
 
     function recalculateTotal() {
@@ -750,9 +881,9 @@ document.addEventListener('DOMContentLoaded', function () {
         });
 
         var feeCents = Math.round(Number(deliveryFee.value || 0) * 100);
-        subtotalOutput.textContent = '$' + (subtotalCents / 100).toFixed(2);
+        subtotalOutput.textContent = formatCents(subtotalCents);
         if (totalCollected.dataset.manual !== 'true') {
-            totalCollected.value = ((subtotalCents + feeCents) / 100).toFixed(2);
+            totalCollected.value = String((subtotalCents + feeCents) / 100);
         }
     }
 
@@ -772,6 +903,7 @@ document.addEventListener('DOMContentLoaded', function () {
             pairLines.lastElementChild.remove();
         }
         updatePairNames();
+        pairLines.querySelectorAll('.pair-line').forEach(updatePairSizes);
         recalculateTotal();
     }
 
@@ -783,9 +915,14 @@ document.addEventListener('DOMContentLoaded', function () {
             var priceInput = row ? row.querySelector('.pair-price') : null;
             if (priceInput) {
                 priceInput.value = option && option.value
-                    ? String(Number(option.dataset.price || 0).toFixed(2))
+                    ? String(Number(option.dataset.price || 0))
                     : '';
             }
+            if (row) {
+                updatePairSizes(row);
+            }
+        } else if (event.target.matches('.pair-ramoneado, .sold-size, .original-size')) {
+            updatePairSizes(event.target.closest('.pair-line'));
         }
         recalculateTotal();
     });

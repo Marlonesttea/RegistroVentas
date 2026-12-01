@@ -65,6 +65,9 @@ try {
     if (!hash_equals($_SESSION['csrf_token'] ?? '', $token)) {
         throw new RuntimeException('La sesión del formulario venció. Actualiza la página e inténtalo de nuevo.');
     }
+    if (in_array($action, ['save_product', 'create_sale', 'finalize_liquidation'], true)) {
+        ensure_size_schema($pdo);
+    }
     if ($action === 'create_sale') {
         $pdo->exec(
             'CREATE TABLE IF NOT EXISTS neighborhood_suggestions (
@@ -87,9 +90,22 @@ try {
         $description = trim((string) ($_POST['description'] ?? ''));
         $cost = money_to_cents((string) ($_POST['cost_price'] ?? ''));
         $price = money_to_cents((string) ($_POST['sale_price'] ?? ''));
+        $availableSizes = $_POST['available_sizes'] ?? [];
 
         if ($model === '' || $cost > 9999999999 || $price <= 0 || $price > 9999999999) {
             throw new RuntimeException('El nombre del modelo y un precio de venta mayor que cero son obligatorios.');
+        }
+        if (!is_array($availableSizes)) {
+            throw new RuntimeException('Selecciona tallas disponibles válidas.');
+        }
+        $allowedSizes = array_map('strval', shoe_sizes());
+        foreach ($availableSizes as $availableSize) {
+            if (!is_string($availableSize) || !in_array($availableSize, $allowedSizes, true)) {
+                throw new RuntimeException('Selecciona tallas disponibles válidas.');
+            }
+        }
+        if (count(array_unique($availableSizes)) !== count($availableSizes)) {
+            throw new RuntimeException('No repitas tallas disponibles.');
         }
 
         $newPhotos = prepare_photo_uploads($_FILES['photos'] ?? []);
@@ -117,6 +133,13 @@ try {
                 $statement->execute([$brand, $model, $description, cents_to_decimal($cost), cents_to_decimal($price)]);
                 $id = (int) $pdo->lastInsertId();
                 $message = 'Modelo agregado correctamente.';
+            }
+
+            $deleteSizes = $pdo->prepare('DELETE FROM product_sizes WHERE product_id = ?');
+            $deleteSizes->execute([$id]);
+            $insertSize = $pdo->prepare('INSERT INTO product_sizes (product_id, size) VALUES (?, ?)');
+            foreach ($availableSizes as $availableSize) {
+                $insertSize->execute([$id, (int) $availableSize]);
             }
 
             if ($newPhotos) {
@@ -182,14 +205,21 @@ try {
         $productIds = $_POST['pair_product_id'] ?? [];
         $priceValues = $_POST['pair_price'] ?? [];
         $sizes = $_POST['pair_size'] ?? [];
+        $originalSizes = $_POST['pair_original_size'] ?? [];
         $ramoneadoValues = $_POST['pair_ramoneado'] ?? [];
         if ($pairCount === false || $pairCount < 1 || $pairCount > 30) {
             throw new RuntimeException('La cantidad debe estar entre 1 y 30 pares.');
         }
-        if (!is_array($productIds) || !is_array($priceValues) || !is_array($sizes) || !is_array($ramoneadoValues) ||
+        if (!is_array($productIds) || !is_array($priceValues) || !is_array($sizes) || !is_array($originalSizes) || !is_array($ramoneadoValues) ||
             count($productIds) !== $pairCount || count($priceValues) !== $pairCount ||
             count($sizes) !== $pairCount || count($ramoneadoValues) !== $pairCount) {
             throw new RuntimeException('Completa modelo, talla y Ramoneado para cada par.');
+        }
+        foreach ($originalSizes as $originalSizeIndex => $originalSizeValue) {
+            if (!is_int($originalSizeIndex) || $originalSizeIndex < 0 || $originalSizeIndex >= $pairCount ||
+                !is_string($originalSizeValue)) {
+                throw new RuntimeException('Revisa la talla original de cada par.');
+            }
         }
 
         $address = trim((string) ($_POST['address'] ?? ''));
@@ -214,18 +244,21 @@ try {
         $totalCollectedInput = $collectedInput === '' ? null : money_to_cents($collectedInput);
         $pairs = [];
         $products = [];
+        $productAvailableSizes = [];
         if (!$offlineSync) {
             $pdo->beginTransaction();
         }
         try {
             $selectProduct = $pdo->prepare('SELECT id, brand, model, cost_price, sale_price FROM products WHERE id = ? FOR UPDATE');
+            $selectSizes = $pdo->prepare('SELECT size FROM product_sizes WHERE product_id = ?');
             for ($index = 0; $index < $pairCount; $index++) {
                 $productId = filter_var($productIds[$index] ?? null, FILTER_VALIDATE_INT);
                 $priceInput = trim((string) ($priceValues[$index] ?? ''));
                 $priceCents = $priceInput === '' ? null : money_to_cents($priceInput);
                 $size = (string) ($sizes[$index] ?? '');
+                $originalSize = $originalSizes[$index] ?? '';
                 $ramoneado = (string) ($ramoneadoValues[$index] ?? '');
-                if ($productId === false || $productId < 1 || !in_array($size, ['34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44'], true) ||
+                if ($productId === false || $productId < 1 || !in_array($size, array_map('strval', shoe_sizes()), true) ||
                     !in_array($ramoneado, ['0', '1'], true)) {
                     throw new RuntimeException('Revisa el modelo, la talla y el dato de Ramoneado de cada par.');
                 }
@@ -240,11 +273,24 @@ try {
                         throw new RuntimeException('Uno de los modelos seleccionados ya no existe.');
                     }
                     $products[$productId] = $product;
+                    $selectSizes->execute([$productId]);
+                    $productAvailableSizes[$productId] = array_map('strval', $selectSizes->fetchAll(PDO::FETCH_COLUMN));
+                }
+                if (!in_array($size, $productAvailableSizes[$productId], true)) {
+                    throw new RuntimeException('La talla vendida debe estar marcada como disponible para el modelo seleccionado.');
+                }
+                if (($ramoneado === '1' &&
+                        (!in_array($originalSize, array_map('strval', shoe_sizes()), true) ||
+                            in_array($originalSize, $productAvailableSizes[$productId], true) ||
+                            $originalSize === $size)) ||
+                    ($ramoneado === '0' && $originalSize !== '')) {
+                    throw new RuntimeException('Selecciona como talla original una talla no disponible diferente a la talla vendida.');
                 }
                 $pairs[] = [
                     'product' => $products[$productId],
                     'size' => $size,
                     'ramoneado' => (int) $ramoneado,
+                    'original_size' => $ramoneado === '1' ? $originalSize : null,
                     'price_cents' => $priceCents,
                 ];
             }
@@ -284,7 +330,7 @@ try {
             );
             $insertNeighborhood->execute([$neighborhood]);
             $insertItem = $pdo->prepare(
-                'INSERT INTO sale_items (sale_id, product_id, brand, model, size, ramoneado, quantity, unit_cost, unit_price) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)'
+                'INSERT INTO sale_items (sale_id, product_id, brand, model, size, ramoneado, original_size, quantity, unit_cost, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
             );
             foreach ($pairs as $pair) {
                 $product = $pair['product'];
@@ -295,6 +341,7 @@ try {
                     $product['model'],
                     $pair['size'],
                     $pair['ramoneado'],
+                    $pair['original_size'],
                     $product['cost_price'],
                     cents_to_decimal($pair['price_cents']),
                 ]);
@@ -302,7 +349,7 @@ try {
             if (!$offlineSync) {
                 $pdo->commit();
             }
-            set_flash('success', 'Comanda registrada. Total cobrado: $' . cents_to_decimal($totalCollected) . ' | Ganancia neta: $' . cents_to_decimal($netProfit) . '.');
+            set_flash('success', 'Comanda registrada. Total cobrado: ' . format_money($totalCollected) . ' | Ganancia neta: ' . format_money($netProfit) . '.');
         } catch (Throwable $exception) {
             if (!$offlineSync && $pdo->inTransaction()) {
                 $pdo->rollBack();

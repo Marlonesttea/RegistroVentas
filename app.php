@@ -38,6 +38,55 @@ function cents_to_decimal(int $cents): string
     return $sign . intdiv($absolute, 100) . '.' . str_pad((string) ($absolute % 100), 2, '0', STR_PAD_LEFT);
 }
 
+function format_money(int $cents): string
+{
+    $amount = abs($cents);
+    $displayAmount = $amount % 100 === 0
+        ? (string) intdiv($amount, 100)
+        : cents_to_decimal($amount);
+
+    return ($cents < 0 ? '-$' : '$') . $displayAmount;
+}
+
+function format_money_decimal(string $value): string
+{
+    $value = trim($value);
+    if (preg_match('/^(-?\d+)\.0+$/', $value, $matches)) {
+        $value = $matches[1];
+    }
+
+    return strpos($value, '-') === 0 ? '-$' . substr($value, 1) : '$' . $value;
+}
+
+function money_value_for_input(string $value): string
+{
+    $value = trim($value);
+    return preg_match('/^(-?\d+)\.0+$/', $value, $matches) ? $matches[1] : $value;
+}
+
+function shoe_sizes(): array
+{
+    return range(33, 44);
+}
+
+function ensure_size_schema(PDO $pdo): void
+{
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS product_sizes (
+            product_id INT UNSIGNED NOT NULL,
+            size TINYINT UNSIGNED NOT NULL,
+            PRIMARY KEY (product_id, size),
+            CONSTRAINT fk_product_sizes_product
+                FOREIGN KEY (product_id) REFERENCES products (id)
+                ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+    $column = $pdo->query("SHOW COLUMNS FROM sale_items LIKE 'original_size'")->fetch();
+    if (!$column) {
+        $pdo->exec('ALTER TABLE sale_items ADD COLUMN original_size VARCHAR(2) NULL DEFAULT NULL AFTER ramoneado');
+    }
+}
+
 function prepare_photo_uploads(array $files): array
 {
     if (!isset($files['name']) || !is_array($files['name'])) {

@@ -58,9 +58,14 @@ function load_pending_liquidation_sales(PDO $pdo, ?array $saleIds = null, bool $
     }, $sales);
     $placeholders = implode(',', array_fill(0, count($ids), '?'));
     $items = $pdo->prepare(
-        'SELECT sale_id, brand, model, SUM(quantity) AS quantity
-        FROM sale_items WHERE sale_id IN (' . $placeholders . ')
-        GROUP BY sale_id, brand, model ORDER BY sale_id, brand, model'
+        'SELECT grouped_items.sale_id, grouped_items.brand, grouped_items.model, grouped_items.quantity,
+            (SELECT path FROM product_photos WHERE product_id = grouped_items.product_id ORDER BY id LIMIT 1) AS photo_path
+        FROM (
+            SELECT sale_id, brand, model, SUM(quantity) AS quantity, MIN(product_id) AS product_id
+            FROM sale_items WHERE sale_id IN (' . $placeholders . ')
+            GROUP BY sale_id, brand, model
+        ) AS grouped_items
+        ORDER BY grouped_items.sale_id, grouped_items.brand, grouped_items.model'
     );
     $items->execute($ids);
     $itemsBySale = [];
@@ -71,12 +76,32 @@ function load_pending_liquidation_sales(PDO $pdo, ?array $saleIds = null, bool $
         $itemsBySale[$saleId][] = [
             'name' => trim($item['brand'] . ' ' . $item['model']),
             'quantity' => $quantity,
+            'photo_path' => $item['photo_path'],
         ];
         $pairCounts[$saleId] = ($pairCounts[$saleId] ?? 0) + $quantity;
     }
 
+    $ramoneadoItems = $pdo->prepare(
+        'SELECT sale_id, brand, model, size, original_size, SUM(quantity) AS quantity
+        FROM sale_items
+        WHERE ramoneado = 1 AND sale_id IN (' . $placeholders . ')
+        GROUP BY sale_id, brand, model, size, original_size
+        ORDER BY sale_id, brand, model, size'
+    );
+    $ramoneadoItems->execute($ids);
+    $ramoneadoBySale = [];
+    foreach ($ramoneadoItems->fetchAll() as $item) {
+        $ramoneadoBySale[(int) $item['sale_id']][] = [
+            'name' => trim($item['brand'] . ' ' . $item['model']),
+            'size' => (string) $item['size'],
+            'original_size' => $item['original_size'] === null ? null : (string) $item['original_size'],
+            'quantity' => (int) $item['quantity'],
+        ];
+    }
+
     foreach ($sales as &$sale) {
         $sale['items_summary'] = $itemsBySale[(int) $sale['id']] ?? [];
+        $sale['ramoneado_summary'] = $ramoneadoBySale[(int) $sale['id']] ?? [];
         $sale['pair_count'] = $sale['status'] === 'sold'
             ? ($pairCounts[(int) $sale['id']] ?? 0)
             : 0;
@@ -127,6 +152,5 @@ function calculate_liquidation_summary(array $sales): array
 
 function format_liquidation_money(int $cents): string
 {
-    $amount = cents_to_decimal(abs($cents));
-    return ($cents < 0 ? '-$' : '$') . $amount;
+    return format_money($cents);
 }

@@ -43,8 +43,8 @@ require __DIR__ . '/partials/header.php';
 <section class="stats-grid" aria-label="Resumen general">
     <article class="stat-card"><span>Comandas registradas</span><strong><?= (int) $stats['sales_count'] ?></strong></article>
     <article class="stat-card"><span>Pares vendidos</span><strong><?= (int) $stats['pair_count'] ?></strong></article>
-    <article class="stat-card"><span>Total de venta</span><strong>$<?= e($stats['revenue']) ?></strong></article>
-    <article class="stat-card"><span>Ganancia neta</span><strong>$<?= e($stats['profit']) ?></strong></article>
+    <article class="stat-card"><span>Total de venta</span><strong><?= e(format_money_decimal((string) $stats['revenue'])) ?></strong></article>
+    <article class="stat-card"><span>Ganancia neta</span><strong><?= e(format_money_decimal((string) $stats['profit'])) ?></strong></article>
 </section>
 
 <section class="quick-links">
@@ -67,9 +67,9 @@ require __DIR__ . '/partials/header.php';
                 <?php foreach ($monthlyStats as $month): ?>
                     <tr>
                         <td><?= e(date('m/Y', strtotime($month['month'] . '-01'))) ?></td>
-                        <td>$<?= e($month['revenue']) ?></td>
-                        <td>$<?= e($month['collected']) ?></td>
-                        <td>$<?= e($month['profit']) ?></td>
+                        <td><?= e(format_money_decimal((string) $month['revenue'])) ?></td>
+                        <td><?= e(format_money_decimal((string) $month['collected'])) ?></td>
+                        <td><?= e(format_money_decimal((string) $month['profit'])) ?></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>

@@ -17,6 +17,15 @@ CREATE TABLE IF NOT EXISTS products (
   INDEX idx_products_created_at (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS product_sizes (
+  product_id INT UNSIGNED NOT NULL,
+  size TINYINT UNSIGNED NOT NULL,
+  PRIMARY KEY (product_id, size),
+  CONSTRAINT fk_product_sizes_product
+    FOREIGN KEY (product_id) REFERENCES products (id)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS product_photos (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   product_id INT UNSIGNED NOT NULL,
@@ -58,6 +67,7 @@ CREATE TABLE IF NOT EXISTS sale_items (
   model VARCHAR(150) NOT NULL,
   size VARCHAR(20) NOT NULL,
   ramoneado TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  original_size VARCHAR(2) NULL DEFAULT NULL,
   quantity INT UNSIGNED NOT NULL,
   unit_cost DECIMAL(10,2) NOT NULL,
   unit_price DECIMAL(10,2) NOT NULL,

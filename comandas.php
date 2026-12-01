@@ -130,6 +130,7 @@ if ($filterBy !== '' || $filterValue !== '') {
 
 if ($pdo) {
     try {
+        ensure_size_schema($pdo);
         if ($liquidatedPage) {
             $liquidationOverview = $pdo->query(
                 "SELECT
@@ -166,7 +167,9 @@ if ($pdo) {
                 }, $sales);
                 $placeholders = implode(',', array_fill(0, count($saleIds), '?'));
                 $items = $pdo->prepare(
-                    'SELECT sale_id, brand, model, size, ramoneado, quantity, unit_price FROM sale_items WHERE sale_id IN (' . $placeholders . ') ORDER BY sale_id DESC, id'
+                    'SELECT si.sale_id, si.brand, si.model, si.size, si.ramoneado, si.original_size, si.quantity, si.unit_price,
+                        (SELECT path FROM product_photos WHERE product_id = si.product_id ORDER BY id LIMIT 1) AS photo_path
+                    FROM sale_items si WHERE si.sale_id IN (' . $placeholders . ') ORDER BY si.sale_id DESC, si.id'
                 );
                 $items->execute($saleIds);
                 $salesById = [];
@@ -188,6 +191,7 @@ if ($pdo) {
                             'brand' => $item['brand'],
                             'model' => $item['model'],
                             'unit_price' => $item['unit_price'],
+                            'photo_path' => $item['photo_path'],
                             'quantity' => 0,
                             'subtotal' => 0,
                         ];
@@ -325,11 +329,11 @@ require __DIR__ . '/partials/header.php';
             $liquidationLabel = $liquidationLabels[$liquidationStatus] ?? 'Estado desconocido';
             $liquidationClass = $liquidationClasses[$liquidationStatus] ?? 'status-pending-settlement';
             if ($saleStatus === 'sold') {
-                $effectiveProfit = (string) $sale['net_profit'];
+                $effectiveProfit = money_to_cents((string) $sale['net_profit']);
             } elseif ($saleStatus === 'returned_unpaid_delivery') {
-                $effectiveProfit = cents_to_decimal(-money_to_cents((string) $sale['delivery_cost']));
+                $effectiveProfit = -money_to_cents((string) $sale['delivery_cost']);
             } else {
-                $effectiveProfit = '0.00';
+                $effectiveProfit = 0;
             }
             ?>
             <?php
@@ -424,11 +428,18 @@ require __DIR__ . '/partials/header.php';
                 </div>
                 <div class="table-wrap">
                     <table class="invoice-table">
-                        <thead><tr><th>Cantidad</th><th>Modelo</th><th>Precio</th></tr></thead>
+                        <thead><tr><th>Cantidad</th><th>Foto</th><th>Modelo</th><th>Precio</th></tr></thead>
                         <tbody>
                         <?php foreach ($sale['items_summary'] as $item): ?>
                             <tr>
                                 <td><?= (int) $item['quantity'] ?></td>
+                                <td class="thumbnail-cell">
+                                    <?php if ($item['photo_path']): ?>
+                                        <img class="product-thumbnail" src="<?= e($item['photo_path']) ?>" alt="<?= e(trim($item['brand'] . ' ' . $item['model'])) ?>">
+                                    <?php else: ?>
+                                        <span class="product-thumbnail-placeholder" aria-label="Sin foto">—</span>
+                                    <?php endif; ?>
+                                </td>
                                 <td>
                                     <strong><?= e(trim($item['brand'] . ' ' . $item['model'])) ?></strong>
                                     <small class="pair-notes">
@@ -436,26 +447,30 @@ require __DIR__ . '/partials/header.php';
                                         $notes = [];
                                         foreach ($sale['pair_details'] as $detail) {
                                             if ($detail['brand'] === $item['brand'] && $detail['model'] === $item['model'] && $detail['unit_price'] === $item['unit_price']) {
-                                                $notes[] = 'Talla ' . $detail['size'] . ' · Ramoneado: ' . ((int) $detail['ramoneado'] === 1 ? 'Sí' : 'No');
+                                                $note = 'Talla ' . $detail['size'] . ' · Ramoneado: ' . ((int) $detail['ramoneado'] === 1 ? 'Sí' : 'No');
+                                                if ((int) $detail['ramoneado'] === 1 && $detail['original_size'] !== null) {
+                                                    $note .= ' - Talla original: ' . $detail['original_size'];
+                                                }
+                                                $notes[] = $note;
                                             }
                                         }
                                         echo e(implode(' | ', $notes));
                                         ?>
                                     </small>
                                 </td>
-                                <td>$<?= e($item['unit_price']) ?> c/u <small>Subtotal: $<?= e(cents_to_decimal($item['subtotal'])) ?></small></td>
+                                <td><?= e(format_money(money_to_cents((string) $item['unit_price']))) ?> c/u <small>Subtotal: <?= e(format_money((int) $item['subtotal'])) ?></small></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
                     </table>
                 </div>
                 <div class="invoice-totals">
-                    <div><span>Total de venta</span><strong>$<?= e($sale['total']) ?></strong></div>
-                    <div><span>Domicilio cobrado</span><strong>$<?= e($sale['delivery_fee']) ?></strong></div>
-                    <div><span>Total de venta + domicilio</span><strong>$<?= e(cents_to_decimal(money_to_cents((string) $sale['total']) + money_to_cents((string) $sale['delivery_fee']))) ?></strong></div>
-                    <div><span>Total cobrado</span><strong>$<?= e($sale['total_collected']) ?></strong></div>
-                    <div><span>Costo real del domicilio</span><strong>$<?= e($sale['delivery_cost']) ?></strong></div>
-                    <div class="invoice-profit"><span>Ganancia neta</span><strong>$<?= e($effectiveProfit) ?></strong></div>
+                    <div><span>Total de venta</span><strong><?= e(format_money_decimal((string) $sale['total'])) ?></strong></div>
+                    <div><span>Domicilio cobrado</span><strong><?= e(format_money_decimal((string) $sale['delivery_fee'])) ?></strong></div>
+                    <div><span>Total de venta + domicilio</span><strong><?= e(format_money(money_to_cents((string) $sale['total']) + money_to_cents((string) $sale['delivery_fee']))) ?></strong></div>
+                    <div><span>Total cobrado</span><strong><?= e(format_money_decimal((string) $sale['total_collected'])) ?></strong></div>
+                    <div><span>Costo real del domicilio</span><strong><?= e(format_money_decimal((string) $sale['delivery_cost'])) ?></strong></div>
+                    <div class="invoice-profit"><span>Ganancia neta</span><strong><?= e(format_money($effectiveProfit)) ?></strong></div>
                 </div>
             </article>
         <?php endforeach; ?>
