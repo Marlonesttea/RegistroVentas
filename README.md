@@ -7,7 +7,7 @@ Aplicación personal en PHP y MySQL/MariaDB para administrar modelos, fotos, com
 1. Inicia **Apache** y **MySQL** desde el panel de XAMPP.
 2. Para una instalación nueva, abre phpMyAdmin e importa `schema.sql`. Ese archivo crea la base `registro_ventas_zapatos` y todas las tablas que necesita la aplicación.
 3. Si ya tienes una base de datos con información, no la reemplaces con un esquema de instalación; respáldala antes de cualquier cambio. `schema.sql` es para instalaciones nuevas. La aplicación crea automáticamente la tabla de tallas y agrega la columna de talla original al entrar al catálogo o a las comandas. Los modelos existentes empiezan sin tallas marcadas; edítalos para configurar su disponibilidad.
-4. Abre `http://localhost/RegistroVenta/`. El navbar separa **Inicio**, **Catálogo**, **Crear comanda**, **Comandas**, **Cálculo liquidación** y **Liquidado**.
+4. Abre `http://localhost/RegistroVenta/`. El navbar separa **Inicio**, **Catálogo**, **Crear comanda**, **Pendiente**, **Comandas**, **Cálculo liquidación** y **Liquidado**.
 
 La conexión predeterminada usa `127.0.0.1`, base de datos `registro_ventas_zapatos`, usuario `root` y contraseña vacía, como en una instalación típica de XAMPP. Si tu instalación tiene otros datos, configura `DB_HOST`, `DB_NAME`, `DB_USER` y `DB_PASSWORD` para Apache/PHP.
 
@@ -25,6 +25,8 @@ La migración consolida registros del mismo modelo y marca, mueve sus fotos e hi
 
 - Registra cada modelo una sola vez con marca, fotos, costo de compra por par y precio de venta por par. Marca también las tallas disponibles del 33 al 44; puedes editarlas desde el catálogo. Las tallas disponibles se muestran en verde y las demás en gris.
 - Para una comanda, indica cuántos pares incluye. Cada par permite elegir su modelo y una talla vendida marcada como disponible. Si eliges “Ramoneado: Sí”, selecciona además la talla original solicitada entre las tallas no disponibles; ambas tallas quedan guardadas en la comanda.
+- En **Pendiente**, registra con el mismo formulario las comandas que aún no se pueden despachar. Solo aparecen en esa página y pasan a **Comandas** con estado **Vendido** al pulsar **DESPACHADO**.
+- Desde **Comandas**, **Liquidado** o **Pendiente**, puedes editar los datos del comprador, domicilio, pares, precios y cobros. Las comandas liquidadas conservan su liquidación; sus ganancias y estadísticas se recalculan con los datos editados. El nombre del comprador puede ser de una sola palabra.
 - Completa nombre y celular del comprador, además del domicilio cobrado, el costo real del domicilio, dirección y barrio. El total se calcula con los modelos y el domicilio; puedes editar el total cobrado.
 - En **Comandas**, se muestran hasta las 1000 comandas más recientes, agrupadas por fecha de creación. Puedes filtrar por nombre del comprador, fecha, número de comanda, estado, barrio o celular; se aplica un criterio a la vez.
 - Cada comanda nueva inicia con estado de liquidación **Pendiente por liquidar**. Puedes cambiarlo a **Liquidada** desde **Comandas**; las liquidadas aparecen también en **Liquidado** y permanecen en **Comandas**.

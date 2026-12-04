@@ -28,6 +28,7 @@ if ($databaseError !== '') {
             <a class="nav-link<?= $activePage === 'inicio' ? ' active' : '' ?>" href="index.php">Inicio</a>
             <a class="nav-link<?= $activePage === 'catalogo' ? ' active' : '' ?>" href="catalogo.php">Catálogo</a>
             <a class="nav-link<?= $activePage === 'crear' ? ' active' : '' ?>" href="crear_comanda.php">Crear comanda</a>
+            <a class="nav-link<?= $activePage === 'pendiente' ? ' active' : '' ?>" href="pendiente.php">Pendiente</a>
             <a class="nav-link<?= $activePage === 'comandas' ? ' active' : '' ?>" href="comandas.php">Comandas</a>
             <a class="nav-link<?= $activePage === 'calculo-liquidacion' ? ' active' : '' ?>" href="calculo_liquidacion.php">Cálculo liquidación</a>
             <a class="nav-link<?= $activePage === 'liquidado' ? ' active' : '' ?>" href="liquidado.php">Liquidado</a>

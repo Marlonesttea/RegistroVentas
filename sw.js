@@ -1,11 +1,11 @@
 'use strict';
 
-var CACHE_NAME = 'registro-venta-v11';
+var CACHE_NAME = 'registro-venta-v14';
 var OUTBOX_DATABASE = 'registro-venta-offline';
 var OUTBOX_STORE = 'outbox';
 var PRECACHE_URLS = [
     './style.css',
-    './app.js?v=10',
+    './app.js?v=12',
     './manifest.webmanifest',
     './icons/icon-180.png',
     './icons/icon-192.png',

@@ -231,9 +231,18 @@ function formatCents(value) {
             page = 'catalogo.php';
         } else if (action === 'finalize_liquidation') {
             page = 'calculo_liquidacion.php';
+        } else if (action === 'create_pending_sale' || action === 'dispatch_pending_sale') {
+            page = 'pendiente.php';
+        } else if (action === 'update_sale') {
+            var returnPage = formData.get('return_page');
+            page = ['comandas.php', 'liquidado.php', 'pendiente.php'].indexOf(returnPage) !== -1
+                ? returnPage
+                : 'comandas.php';
         } else if (action === 'update_liquidation_status' && formData.get('return_page') === 'liquidado.php') {
             page = 'liquidado.php';
-        } else if (action === 'create_sale' || action === 'update_sale_status' ||
+        } else if (action === 'create_sale') {
+            page = 'crear_comanda.php';
+        } else if (action === 'update_sale_status' ||
             action === 'update_liquidation_status' || action === 'delete_sale') {
             page = 'comandas.php';
         }
@@ -785,6 +794,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var pairCount = document.getElementById('pair-count');
     var pairLines = document.getElementById('pair-lines');
     var pairTemplate = document.getElementById('pair-template');
+    var initialPairsElement = document.getElementById('initial-pairs');
     var deliveryFee = document.getElementById('delivery-fee');
     var subtotalOutput = document.getElementById('sale-subtotal');
     var totalCollected = document.getElementById('total-collected');
@@ -834,6 +844,7 @@ document.addEventListener('DOMContentLoaded', function () {
         var availableSizes = selectedOption && selectedOption.value
             ? (selectedOption.dataset.sizes || '').split(',').filter(Boolean)
             : [];
+        var historicalProduct = row.dataset.originalSaleProductId === product.value;
         var soldSize = row.querySelector('.sold-size:checked');
         var ramoneado = row.querySelector('.pair-ramoneado').value === '1';
         var originalSizeField = row.querySelector('.original-size-field');
@@ -841,7 +852,8 @@ document.addEventListener('DOMContentLoaded', function () {
         var summary = row.querySelector('.ramoneado-summary');
 
         row.querySelectorAll('.sold-size').forEach(function (input) {
-            var available = availableSizes.indexOf(input.value) !== -1;
+            var available = availableSizes.indexOf(input.value) !== -1 ||
+                (historicalProduct && row.dataset.originalSaleSize === input.value);
             var label = input.closest('.size-option');
             label.classList.toggle('available', available);
             label.classList.toggle('unavailable', !available);
@@ -854,8 +866,11 @@ document.addEventListener('DOMContentLoaded', function () {
         originalSizeField.hidden = !ramoneado;
         originalSizeInputs.forEach(function (input) {
             var available = availableSizes.indexOf(input.value) !== -1;
+            var historicalOriginalSize = historicalProduct &&
+                row.dataset.originalSaleOriginalSize === input.value;
             var sameAsSold = soldSize && soldSize.value === input.value;
-            var selectable = ramoneado && !available && !sameAsSold && Boolean(product.value);
+            var selectable = ramoneado && (!available || historicalOriginalSize) &&
+                !sameAsSold && Boolean(product.value);
             var label = input.closest('.size-option');
             label.classList.toggle('available', available);
             label.classList.toggle('unavailable', !available);
@@ -943,4 +958,40 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     resizePairRows();
+    if (initialPairsElement) {
+        var initialPairs = JSON.parse(initialPairsElement.textContent);
+        initialPairs.forEach(function (pair, index) {
+            var row = pairLines.querySelectorAll('.pair-line')[index];
+            var product = row.querySelector('.pair-product');
+            if (pair.product_id === 'legacy') {
+                var legacyOption = document.createElement('option');
+                legacyOption.value = 'legacy';
+                legacyOption.textContent = [pair.brand, pair.model].filter(Boolean).join(' ') +
+                    ' · conservar modelo eliminado';
+                legacyOption.dataset.sizes = '';
+                product.appendChild(legacyOption);
+            }
+            row.dataset.originalSaleProductId = pair.product_id;
+            row.dataset.originalSaleSize = pair.size;
+            row.dataset.originalSaleOriginalSize = pair.original_size;
+            product.value = pair.product_id;
+            row.querySelector('.pair-price').value = pair.price;
+            row.querySelector('.pair-ramoneado').value = pair.ramoneado;
+            updatePairSizes(row);
+            var soldSize = row.querySelector('.sold-size[value="' + pair.size + '"]');
+            if (soldSize) {
+                soldSize.checked = true;
+            }
+            updatePairSizes(row);
+            if (pair.original_size) {
+                var originalSize = row.querySelector('.original-size[value="' + pair.original_size + '"]');
+                if (originalSize) {
+                    originalSize.checked = true;
+                }
+            }
+            updatePairSizes(row);
+        });
+        totalCollected.dataset.manual = 'true';
+        recalculateTotal();
+    }
 });

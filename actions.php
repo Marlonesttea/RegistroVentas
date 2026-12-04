@@ -9,6 +9,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 $action = (string) ($_POST['action'] ?? '');
+$pendingActions = ['create_pending_sale', 'dispatch_pending_sale'];
 $redirectPage = in_array($action, ['save_product', 'delete_product', 'delete_photo'], true)
     ? 'catalogo.php'
     : (in_array(
@@ -16,6 +17,18 @@ $redirectPage = in_array($action, ['save_product', 'delete_product', 'delete_pho
         ['create_sale', 'update_sale_status', 'update_liquidation_status', 'delete_sale'],
         true
     ) ? 'comandas.php' : 'index.php');
+if ($action === 'create_sale') {
+    $redirectPage = 'crear_comanda.php';
+}
+if (in_array($action, $pendingActions, true)) {
+    $redirectPage = 'pendiente.php';
+}
+if ($action === 'update_sale') {
+    $returnPage = trim((string) ($_POST['return_page'] ?? ''));
+    $redirectPage = in_array($returnPage, ['comandas.php', 'liquidado.php', 'pendiente.php'], true)
+        ? $returnPage
+        : 'comandas.php';
+}
 if ($action === 'finalize_liquidation') {
     $redirectPage = 'calculo_liquidacion.php';
 }
@@ -65,10 +78,10 @@ try {
     if (!hash_equals($_SESSION['csrf_token'] ?? '', $token)) {
         throw new RuntimeException('La sesión del formulario venció. Actualiza la página e inténtalo de nuevo.');
     }
-    if (in_array($action, ['save_product', 'create_sale', 'finalize_liquidation'], true)) {
+    if (in_array($action, ['save_product', 'create_sale', 'create_pending_sale', 'update_sale', 'finalize_liquidation'], true)) {
         ensure_size_schema($pdo);
     }
-    if ($action === 'create_sale') {
+    if (in_array($action, ['create_sale', 'create_pending_sale', 'update_sale'], true)) {
         $pdo->exec(
             'CREATE TABLE IF NOT EXISTS neighborhood_suggestions (
                 id INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -200,7 +213,7 @@ try {
             remove_photo_files([$path]);
         }
         set_flash('success', 'Foto eliminada.');
-    } elseif ($action === 'create_sale') {
+    } elseif ($action === 'create_sale' || $action === 'create_pending_sale' || $action === 'update_sale') {
         $pairCount = filter_var($_POST['pair_count'] ?? null, FILTER_VALIDATE_INT);
         $productIds = $_POST['pair_product_id'] ?? [];
         $priceValues = $_POST['pair_price'] ?? [];
@@ -232,7 +245,7 @@ try {
         }
         if ($buyerName === '' || $buyerPhone === '' || strlen($buyerPhone) > 30 ||
             !preg_match('/^[0-9+().\-\s]+$/', $buyerPhone) || strlen($phoneDigits) < 7 || strlen($phoneDigits) > 20) {
-            throw new RuntimeException('Escribe el nombre del comprador y un celular válido.');
+            throw new RuntimeException('Escribe un nombre (puede ser solo el nombre, sin apellido) y un celular válido.');
         }
 
         $deliveryFee = money_to_cents((string) ($_POST['delivery_fee'] ?? '0'));
@@ -245,20 +258,51 @@ try {
         $pairs = [];
         $products = [];
         $productAvailableSizes = [];
+        $editSaleId = null;
+        $originalSale = null;
+        $originalItems = [];
+        if ($action === 'update_sale') {
+            $editSaleId = filter_var($_POST['sale_id'] ?? null, FILTER_VALIDATE_INT);
+            if ($editSaleId === false || $editSaleId < 1) {
+                throw new RuntimeException('Selecciona una comanda válida para editar.');
+            }
+        }
         if (!$offlineSync) {
             $pdo->beginTransaction();
         }
         try {
+            if ($action === 'update_sale') {
+                $selectSale = $pdo->prepare('SELECT id, status FROM sales WHERE id = ? FOR UPDATE');
+                $selectSale->execute([$editSaleId]);
+                $originalSale = $selectSale->fetch();
+                if (!$originalSale) {
+                    throw new RuntimeException('La comanda que intentas editar ya no existe.');
+                }
+                $selectOriginalItems = $pdo->prepare(
+                    'SELECT product_id, brand, model, size, ramoneado, original_size, unit_cost
+                    FROM sale_items WHERE sale_id = ? ORDER BY id FOR UPDATE'
+                );
+                $selectOriginalItems->execute([$editSaleId]);
+                $originalItems = $selectOriginalItems->fetchAll();
+            }
             $selectProduct = $pdo->prepare('SELECT id, brand, model, cost_price, sale_price FROM products WHERE id = ? FOR UPDATE');
             $selectSizes = $pdo->prepare('SELECT size FROM product_sizes WHERE product_id = ?');
             for ($index = 0; $index < $pairCount; $index++) {
-                $productId = filter_var($productIds[$index] ?? null, FILTER_VALIDATE_INT);
+                $rawProductId = $productIds[$index] ?? null;
+                $preservesDeletedProduct = $action === 'update_sale' &&
+                    $rawProductId === 'legacy' &&
+                    isset($originalItems[$index]) &&
+                    $originalItems[$index]['product_id'] === null;
+                $productId = $preservesDeletedProduct
+                    ? 0
+                    : filter_var($rawProductId, FILTER_VALIDATE_INT);
                 $priceInput = trim((string) ($priceValues[$index] ?? ''));
                 $priceCents = $priceInput === '' ? null : money_to_cents($priceInput);
                 $size = (string) ($sizes[$index] ?? '');
                 $originalSize = $originalSizes[$index] ?? '';
                 $ramoneado = (string) ($ramoneadoValues[$index] ?? '');
-                if ($productId === false || $productId < 1 || !in_array($size, array_map('strval', shoe_sizes()), true) ||
+                if ((!$preservesDeletedProduct && ($productId === false || $productId < 1)) ||
+                    !in_array($size, array_map('strval', shoe_sizes()), true) ||
                     !in_array($ramoneado, ['0', '1'], true)) {
                     throw new RuntimeException('Revisa el modelo, la talla y el dato de Ramoneado de cada par.');
                 }
@@ -266,7 +310,15 @@ try {
                     throw new RuntimeException('El precio de venta debe ser mayor que cero en cada par.');
                 }
 
-                if (!isset($products[$productId])) {
+                if ($preservesDeletedProduct) {
+                    $products[0] = [
+                        'id' => null,
+                        'brand' => $originalItems[$index]['brand'],
+                        'model' => $originalItems[$index]['model'],
+                        'cost_price' => $originalItems[$index]['unit_cost'],
+                    ];
+                    $productAvailableSizes[0] = [];
+                } elseif (!isset($products[$productId])) {
                     $selectProduct->execute([$productId]);
                     $product = $selectProduct->fetch();
                     if (!$product) {
@@ -277,11 +329,27 @@ try {
                     $productAvailableSizes[$productId] = array_map('strval', $selectSizes->fetchAll(PDO::FETCH_COLUMN));
                 }
                 if (!in_array($size, $productAvailableSizes[$productId], true)) {
-                    throw new RuntimeException('La talla vendida debe estar marcada como disponible para el modelo seleccionado.');
+                    $preservesHistoricalProduct = $action === 'update_sale' &&
+                        isset($originalItems[$index]) &&
+                        ($preservesDeletedProduct ||
+                            ($originalItems[$index]['product_id'] !== null &&
+                                (int) $originalItems[$index]['product_id'] === $productId)) &&
+                        (string) $originalItems[$index]['size'] === $size;
+                    if (!$preservesHistoricalProduct) {
+                        throw new RuntimeException('La talla vendida debe estar marcada como disponible para el modelo seleccionado.');
+                    }
                 }
+                $preservesHistoricalProduct = $action === 'update_sale' &&
+                    isset($originalItems[$index]) &&
+                    ($preservesDeletedProduct ||
+                        ($originalItems[$index]['product_id'] !== null &&
+                            (int) $originalItems[$index]['product_id'] === $productId));
+                $preservesHistoricalRamoneado = $preservesHistoricalProduct &&
+                    (int) $originalItems[$index]['ramoneado'] === 1 &&
+                    (string) $originalItems[$index]['original_size'] === $originalSize;
                 if (($ramoneado === '1' &&
                         (!in_array($originalSize, array_map('strval', shoe_sizes()), true) ||
-                            in_array($originalSize, $productAvailableSizes[$productId], true) ||
+                            (in_array($originalSize, $productAvailableSizes[$productId], true) && !$preservesHistoricalRamoneado) ||
                             $originalSize === $size)) ||
                     ($ramoneado === '0' && $originalSize !== '')) {
                     throw new RuntimeException('Selecciona como talla original una talla no disponible diferente a la talla vendida.');
@@ -292,6 +360,9 @@ try {
                     'ramoneado' => (int) $ramoneado,
                     'original_size' => $ramoneado === '1' ? $originalSize : null,
                     'price_cents' => $priceCents,
+                    'unit_cost' => $preservesHistoricalProduct
+                        ? (string) $originalItems[$index]['unit_cost']
+                        : (string) $products[$productId]['cost_price'],
                 ];
             }
 
@@ -299,7 +370,7 @@ try {
             $costCents = 0;
             foreach ($pairs as $pair) {
                 $subtotalCents += $pair['price_cents'];
-                $costCents += money_to_cents((string) $pair['product']['cost_price']);
+                $costCents += money_to_cents($pair['unit_cost']);
             }
             $calculatedTotal = $subtotalCents + $deliveryFee;
             $totalCollected = $totalCollectedInput === null ? $calculatedTotal : $totalCollectedInput;
@@ -309,26 +380,54 @@ try {
 
             $grossProfit = $subtotalCents - $costCents;
             $netProfit = $totalCollected - $costCents - $deliveryCost;
-            $insertSale = $pdo->prepare(
-                'INSERT INTO sales (total, gross_profit, delivery_fee, delivery_cost, total_collected, net_profit, buyer_name, buyer_phone, address, neighborhood) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            );
-            $insertSale->execute([
-                cents_to_decimal($subtotalCents),
-                cents_to_decimal($grossProfit),
-                cents_to_decimal($deliveryFee),
-                cents_to_decimal($deliveryCost),
-                cents_to_decimal($totalCollected),
-                cents_to_decimal($netProfit),
-                $buyerName,
-                $buyerPhone,
-                $address,
-                $neighborhood,
-            ]);
-            $saleId = (int) $pdo->lastInsertId();
-            $insertNeighborhood = $pdo->prepare(
-                'INSERT IGNORE INTO neighborhood_suggestions (name) VALUES (?)'
-            );
-            $insertNeighborhood->execute([$neighborhood]);
+            $pendingDispatch = $action === 'create_pending_sale';
+            if ($action === 'update_sale') {
+                $saleId = (int) $editSaleId;
+                $updateSale = $pdo->prepare(
+                    'UPDATE sales SET total = ?, gross_profit = ?, delivery_fee = ?, delivery_cost = ?,
+                    total_collected = ?, net_profit = ?, buyer_name = ?, buyer_phone = ?, address = ?,
+                    neighborhood = ? WHERE id = ?'
+                );
+                $updateSale->execute([
+                    cents_to_decimal($subtotalCents),
+                    cents_to_decimal($grossProfit),
+                    cents_to_decimal($deliveryFee),
+                    cents_to_decimal($deliveryCost),
+                    cents_to_decimal($totalCollected),
+                    cents_to_decimal($netProfit),
+                    $buyerName,
+                    $buyerPhone,
+                    $address,
+                    $neighborhood,
+                    $saleId,
+                ]);
+                $deleteItems = $pdo->prepare('DELETE FROM sale_items WHERE sale_id = ?');
+                $deleteItems->execute([$saleId]);
+            } else {
+                $insertSale = $pdo->prepare(
+                    'INSERT INTO sales (total, gross_profit, delivery_fee, delivery_cost, total_collected, net_profit, buyer_name, buyer_phone, address, neighborhood, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                );
+                $insertSale->execute([
+                    cents_to_decimal($subtotalCents),
+                    cents_to_decimal($grossProfit),
+                    cents_to_decimal($deliveryFee),
+                    cents_to_decimal($deliveryCost),
+                    cents_to_decimal($totalCollected),
+                    cents_to_decimal($netProfit),
+                    $buyerName,
+                    $buyerPhone,
+                    $address,
+                    $neighborhood,
+                    $pendingDispatch ? 'pending_dispatch' : 'sold',
+                ]);
+                $saleId = (int) $pdo->lastInsertId();
+            }
+            if ($action !== 'create_pending_sale' && (!$originalSale || $originalSale['status'] !== 'pending_dispatch')) {
+                $insertNeighborhood = $pdo->prepare(
+                    'INSERT IGNORE INTO neighborhood_suggestions (name) VALUES (?)'
+                );
+                $insertNeighborhood->execute([$neighborhood]);
+            }
             $insertItem = $pdo->prepare(
                 'INSERT INTO sale_items (sale_id, product_id, brand, model, size, ramoneado, original_size, quantity, unit_cost, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
             );
@@ -342,20 +441,65 @@ try {
                     $pair['size'],
                     $pair['ramoneado'],
                     $pair['original_size'],
-                    $product['cost_price'],
+                    $pair['unit_cost'],
                     cents_to_decimal($pair['price_cents']),
                 ]);
             }
             if (!$offlineSync) {
                 $pdo->commit();
             }
-            set_flash('success', 'Comanda registrada. Total cobrado: ' . format_money($totalCollected) . ' | Ganancia neta: ' . format_money($netProfit) . '.');
+            set_flash(
+                'success',
+                $action === 'update_sale'
+                    ? 'Comanda actualizada. Ganancia neta: ' . format_money($netProfit) . '.'
+                    : ($pendingDispatch
+                        ? 'Comanda guardada como pendiente. No aparecerá en Comandas hasta despacharla.'
+                        : 'Comanda registrada. Total cobrado: ' . format_money($totalCollected) . ' | Ganancia neta: ' . format_money($netProfit) . '.')
+            );
         } catch (Throwable $exception) {
             if (!$offlineSync && $pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             throw $exception;
         }
+    } elseif ($action === 'dispatch_pending_sale') {
+        $saleId = filter_var($_POST['sale_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($saleId === false || $saleId < 1) {
+            throw new RuntimeException('Selecciona una comanda pendiente válida.');
+        }
+        if (!$offlineSync) {
+            $pdo->beginTransaction();
+        }
+        try {
+            $select = $pdo->prepare(
+                "SELECT neighborhood FROM sales WHERE id = ? AND status = 'pending_dispatch' FOR UPDATE"
+            );
+            $select->execute([$saleId]);
+            $neighborhood = $select->fetchColumn();
+            if ($neighborhood === false) {
+                throw new RuntimeException('La comanda pendiente ya fue despachada o no existe.');
+            }
+            $update = $pdo->prepare(
+                "UPDATE sales SET status = 'sold' WHERE id = ? AND status = 'pending_dispatch'"
+            );
+            $update->execute([$saleId]);
+            if ($update->rowCount() !== 1) {
+                throw new RuntimeException('No se pudo despachar la comanda. Actualiza la página e inténtalo de nuevo.');
+            }
+            $insertNeighborhood = $pdo->prepare(
+                'INSERT IGNORE INTO neighborhood_suggestions (name) VALUES (?)'
+            );
+            $insertNeighborhood->execute([$neighborhood]);
+            if (!$offlineSync) {
+                $pdo->commit();
+            }
+        } catch (Throwable $exception) {
+            if (!$offlineSync && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $exception;
+        }
+        set_flash('success', 'Comanda despachada y registrada como Vendido.');
     } elseif ($action === 'update_sale_status') {
         $saleId = filter_var($_POST['sale_id'] ?? null, FILTER_VALIDATE_INT);
         $status = (string) ($_POST['status'] ?? '');
@@ -368,10 +512,14 @@ try {
         if ($saleId === false || $saleId < 1 || !isset($statusLabels[$status])) {
             throw new RuntimeException('Selecciona un estado válido para la comanda.');
         }
-        $update = $pdo->prepare('UPDATE sales SET status = ? WHERE id = ?');
+        $update = $pdo->prepare(
+            "UPDATE sales SET status = ? WHERE id = ? AND status <> 'pending_dispatch'"
+        );
         $update->execute([$status, $saleId]);
         if ($update->rowCount() === 0) {
-            $exists = $pdo->prepare('SELECT id FROM sales WHERE id = ?');
+            $exists = $pdo->prepare(
+                "SELECT id FROM sales WHERE id = ? AND status <> 'pending_dispatch'"
+            );
             $exists->execute([$saleId]);
             if (!$exists->fetch()) {
                 throw new RuntimeException('La comanda ya no existe.');
@@ -389,11 +537,14 @@ try {
             throw new RuntimeException('Selecciona un estado de liquidación válido para la comanda.');
         }
         $update = $pdo->prepare(
-            "UPDATE sales SET liquidation_status = ?, liquidated_at = CASE WHEN ? = 'liquidated' THEN NOW() ELSE NULL END WHERE id = ?"
+            "UPDATE sales SET liquidation_status = ?, liquidated_at = CASE WHEN ? = 'liquidated' THEN NOW() ELSE NULL END
+            WHERE id = ? AND status <> 'pending_dispatch'"
         );
         $update->execute([$liquidationStatus, $liquidationStatus, $saleId]);
         if ($update->rowCount() === 0) {
-            $exists = $pdo->prepare('SELECT id FROM sales WHERE id = ?');
+            $exists = $pdo->prepare(
+                "SELECT id FROM sales WHERE id = ? AND status <> 'pending_dispatch'"
+            );
             $exists->execute([$saleId]);
             if (!$exists->fetch()) {
                 throw new RuntimeException('La comanda ya no existe.');

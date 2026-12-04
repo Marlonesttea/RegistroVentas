@@ -26,7 +26,7 @@ function parse_liquidation_sale_ids($input): array
 function load_pending_liquidation_sales(PDO $pdo, ?array $saleIds = null, bool $forUpdate = false): array
 {
     $query = 'SELECT id, status, total, total_collected, delivery_cost, net_profit, buyer_name, buyer_phone, created_at
-        FROM sales WHERE liquidation_status = ?';
+        FROM sales WHERE liquidation_status = ? AND status <> \'pending_dispatch\'';
     $parameters = ['pending'];
 
     if ($saleIds !== null) {

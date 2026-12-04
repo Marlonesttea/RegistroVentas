@@ -142,7 +142,7 @@ if ($pdo) {
         }
         if ($filterError === '') {
             $query = 'SELECT * FROM sales';
-            $whereClauses = [];
+            $whereClauses = ["status <> 'pending_dispatch'"];
             $queryParams = [];
             if ($liquidatedPage) {
                 $whereClauses[] = 'liquidation_status = ?';
@@ -376,6 +376,7 @@ require __DIR__ . '/partials/header.php';
                         <span class="status-badge <?= e($liquidationClass) ?>"><?= e($liquidationLabel) ?></span>
                     </div>
                     <div class="invoice-actions">
+                        <a class="button button-outline button-small" href="editar_comanda.php?sale_id=<?= (int) $sale['id'] ?>&amp;return_page=<?= e($pageUrl) ?>">Editar comanda</a>
                         <form action="actions.php" method="post" class="status-form">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="action" value="update_sale_status">

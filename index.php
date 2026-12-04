@@ -15,7 +15,7 @@ if ($pdo) {
                     COALESCE(SUM(CASE WHEN status = 'sold' THEN total ELSE 0 END), 0) AS revenue,
                     COALESCE(SUM(CASE WHEN status = 'sold' THEN total_collected ELSE 0 END), 0) AS collected,
                     COALESCE(SUM(CASE WHEN status = 'sold' THEN net_profit WHEN status = 'returned_unpaid_delivery' THEN -delivery_cost ELSE 0 END), 0) AS profit
-             FROM sales"
+             FROM sales WHERE status <> 'pending_dispatch'"
         )->fetch();
         $stats['pair_count'] = (int) $pdo->query(
             "SELECT COALESCE(SUM(item.quantity), 0) FROM sale_items item JOIN sales sale ON sale.id = item.sale_id WHERE sale.status = 'sold'"
@@ -25,7 +25,7 @@ if ($pdo) {
                     SUM(CASE WHEN status = 'sold' THEN total ELSE 0 END) AS revenue,
                     SUM(CASE WHEN status = 'sold' THEN total_collected ELSE 0 END) AS collected,
                     SUM(CASE WHEN status = 'sold' THEN net_profit WHEN status = 'returned_unpaid_delivery' THEN -delivery_cost ELSE 0 END) AS profit
-             FROM sales WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 5 MONTH)
+             FROM sales WHERE status <> 'pending_dispatch' AND created_at >= DATE_SUB(CURDATE(), INTERVAL 5 MONTH)
              GROUP BY DATE_FORMAT(created_at, '%Y-%m') ORDER BY month DESC"
         )->fetchAll();
     } catch (PDOException $exception) {
